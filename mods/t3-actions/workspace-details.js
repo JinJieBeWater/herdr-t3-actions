@@ -1,4 +1,4 @@
-// Details (cmd-shift-b): a native popup, never a layout column, so opening it can't resize a terminal (docs/adr/0019).
+// Details (cmd-shift-b): a native popup, never a layout column, so opening it can't resize a terminal.
 // Only Details watches its source: a menu acts on it after a last check, and goes with Details when it goes.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
