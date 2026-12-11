@@ -72,13 +72,18 @@ export function projectMark(mod, s, size, t, ps, follow) {
     .child(text);
 }
 
-// T3's well-known places (ProjectFaviconResolver), less the .icns ones an image here can't be.
+// T3's well-known places (ProjectFaviconResolver), less the .icns ones an image here can't be; frontend/public is ours,
+// not T3's.
 const PLACES = ["favicon.svg", "favicon.ico", "favicon.png", "public/favicon.svg", "public/favicon.ico", "public/favicon.png",
-  "app/favicon.ico", "app/favicon.png", "app/icon.svg", "app/icon.png", "app/icon.ico", "src/favicon.ico", "src/favicon.svg",
-  "src/app/favicon.ico", "src/app/icon.svg", "src/app/icon.png", "assets/icon.svg", "assets/icon.png", "assets/logo.svg",
-  "assets/logo.png", ".idea/icon.svg"];
+  "web/public/favicon.svg", "web/public/favicon.ico", "web/public/favicon.png", "app/favicon.ico", "app/favicon.png",
+  "app/icon.svg", "app/icon.png", "app/icon.ico", "src/favicon.ico", "src/favicon.svg", "src/app/favicon.ico", "src/app/icon.svg",
+  "src/app/icon.png", "assets/icon.svg", "assets/icon.png", "assets/logo.svg", "assets/logo.png", ".idea/icon.svg",
+  "frontend/public/favicon.svg", "frontend/public/favicon.ico", "frontend/public/favicon.png"];
 // Then the pages that may link one.
-const PAGES = ["index.html", "public/index.html", "app/routes/__root.tsx", "src/routes/__root.tsx", "app/root.tsx", "src/root.tsx", "src/index.html"];
+const PAGES = ["index.html", "public/index.html", "app/routes/__root.tsx", "src/routes/__root.tsx", "app/root.tsx", "src/root.tsx",
+  "src/index.html", "web/index.html"];
+// Last, below what a page links: Flutter's default.
+const FLUTTER_ICON = "web/favicon.png";
 
 const ICON_EXTS = new Set([".svg", ".png", ".ico", ".jpg", ".jpeg", ".webp", ".gif"]);
 
@@ -99,23 +104,29 @@ function linkedIcon(source) {
 const ICON_SCAN = `for d; do top=$(cd "$d" 2>/dev/null && git --no-optional-locks -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)
   [ -n "$top" ] || top=$d; hit=
   for f in ${PLACES.join(" ")}; do [ -f "$top/$f" ] && { hit=$f; break; }; done
-  printf '%s\\0%s\\0' "$top" "$hit"; done`;
+  last=; [ -f "$top/${FLUTTER_ICON}" ] && last=${FLUTTER_ICON}
+  printf '%s\\0%s\\0%s\\0' "$top" "$hit" "$last"; done`;
 
 // The icon of the project each folder is in, copied under the app's folder (images show only from there); null if it has
 // none, undefined if it couldn't be read. All through exec and readTextFile, so another machine's space works the same.
 async function lookUpAll(on, dirs) {
   const out = (await exec("sh", ["-c", ICON_SCAN, "sh", ...dirs], { on })).stdout.split("\0");
-  return Promise.all(dirs.map((dir, i) => finishLook(on, out[2 * i] || dir, out[2 * i + 1] || null).catch(() => undefined)));
+  return Promise.all(dirs.map((dir, i) => finishLook(on, out[3 * i] || dir, out[3 * i + 1] || null, out[3 * i + 2] || null)
+    .catch(() => undefined)));
 }
 
-async function finishLook(on, root, hit) {
+async function finishLook(on, root, hit, fallback) {
   const first = async (paths) => (await exec("sh", ["-c", 'for f; do [ -f "$f" ] && { printf %s "$f"; exit; }; done', "sh", ...paths], { cwd: root, on })).stdout || null;
   for (const page of PAGES) {
     if (hit) break;
-    const href = linkedIcon((await readTextFile(`${root}/${page}`, { on })) ?? "")?.replace(/^\//, "");
+    const link = linkedIcon((await readTextFile(`${root}/${page}`, { on })) ?? ""), href = link?.replace(/^\//, "");
     // Inside the folder only, as T3 keeps it.
-    if (href && !href.split("/").includes("..")) hit = await first([`public/${href}`, href]);
+    if (!href || href.split("/").includes("..")) continue;
+    // A page in a subfolder is a Vite root, as T3 has it: a relative href is in that folder, an absolute one in its public/.
+    const dir = page.endsWith(".html") && page.includes("/") ? page.slice(0, page.lastIndexOf("/")) : null;
+    hit = await first([`public/${href}`, href, ...(dir ? [link.startsWith("/") ? `${dir}/public/${href}` : `${dir}/${href}`] : [])]);
   }
+  hit ||= fallback;
   if (!hit) return null;
   const dot = hit.lastIndexOf(".");
   const ext = dot > hit.lastIndexOf("/") ? hit.slice(dot).toLowerCase() : "";
